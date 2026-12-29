@@ -1,0 +1,184 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Peachbooth</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Peachbooth">
+<meta name="theme-color" content="#eee6fd">
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Fredoka:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#4b3b66;--lilac:#eee6fd;--blush:#ffc9d9;--mint:#d4f2e3}
+*{box-sizing:border-box}
+body{margin:0;background:var(--lilac);color:var(--ink);font:16px Fredoka,system-ui,sans-serif;text-align:center;
+padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+main{max-width:420px;margin:auto}
+h1{font:700 44px Caveat,cursive;margin:0 0 8px}
+.stage{position:relative;background:#fff;padding:10px;border-radius:28px;border:3px solid var(--ink);box-shadow:6px 6px 0 var(--blush)}
+video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:18px;background:var(--mint)}
+video.mirror{transform:scaleX(-1)}
+#count{position:absolute;inset:0;display:grid;place-items:center;font:700 130px Caveat,cursive;color:#fff;text-shadow:0 3px 14px var(--ink);pointer-events:none}
+#flash{position:absolute;inset:0;background:#fff;border-radius:25px;opacity:0;pointer-events:none}
+fieldset{border:0;padding:0;margin:16px 0 0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+legend{width:100%;margin-bottom:6px}
+button{font:600 16px Fredoka,system-ui,sans-serif;color:var(--ink);background:#fff;border:2px solid var(--ink);border-radius:99px;padding:10px 18px;cursor:pointer}
+button[aria-pressed=true]{background:var(--blush)}
+button:disabled{opacity:.5}
+button:focus-visible{outline:4px solid #8f6fd6}
+.big{width:100%;margin-top:18px;padding:16px;font-size:20px;background:var(--mint);box-shadow:0 5px 0 var(--ink)}
+.sw{width:42px;height:42px;padding:0}
+.sw[aria-pressed=true]{box-shadow:0 0 0 4px var(--ink)}
+#result img{width:64%;margin-top:8px;border:2px solid var(--ink);border-radius:6px;transform:rotate(-2deg)}
+[hidden]{display:none!important}
+#printArea{display:none}
+@media print{body{background:#fff;padding:0}main{display:none}#printArea{display:block}#printArea img{width:48mm}@page{margin:4mm}}
+</style></head><body>
+<main>
+<h1>Peachbooth</h1>
+<section id="booth">
+  <div class="stage"><video id="video" autoplay playsinline muted></video><div id="count" aria-live="assertive"></div><div id="flash"></div></div>
+  <p id="msg" role="status"></p>
+  <fieldset id="shots"><legend>Photos in your strip</legend></fieldset>
+  <fieldset id="looks"><legend>Look</legend></fieldset>
+  <button class="big" id="start">Take photos</button>
+  <fieldset><button id="flip">Flip camera</button></fieldset>
+</section>
+<section id="result" hidden>
+  <img id="preview" alt="Your photo strip">
+  <fieldset id="frames"><legend>Frame colour</legend></fieldset>
+  <button class="big" id="save">Save colour strip</button>
+  <fieldset><button id="mini">Save for mini printer</button><button id="print">Print</button><button id="again">New strip</button></fieldset>
+  <p>Mini printer: save the image, then open it in iPrint.</p>
+</section>
+</main>
+<div id="printArea"><img id="printImg" alt=""></div>
+<script>
+const $=id=>document.getElementById(id);
+const FRAMES={Blush:'#ffd3e0',Lilac:'#ddd0fa',Mint:'#cdefdd',Butter:'#ffedb5',Sky:'#cfe6ff'};
+let total=3,look='Soft',frame='Blush',facing='user',stream,photos=[],busy=false,colorFile,miniFile;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+
+function choices(box,list,current,pick,swatch){
+  list.forEach(v=>{
+    const b=document.createElement('button');
+    if(swatch){b.className='sw';b.style.background=FRAMES[v];b.setAttribute('aria-label',v)}else b.textContent=v;
+    b.setAttribute('aria-pressed',v===current);
+    b.onclick=()=>{if(busy)return;box.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));pick(v)};
+    box.append(b);
+  });
+}
+choices($('shots'),[2,3,4],total,v=>total=v);
+choices($('looks'),['Natural','Soft','B&W'],look,v=>look=v);
+choices($('frames'),Object.keys(FRAMES),frame,v=>{frame=v;render()},true);
+
+async function camera(){
+  stream?.getTracks().forEach(t=>t.stop());
+  $('start').disabled=true;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:960}},audio:false});
+    $('video').srcObject=stream;
+    $('video').classList.toggle('mirror',facing==='user');
+    await $('video').play();
+    $('msg').textContent='';$('start').disabled=false;
+  }catch(e){
+    $('msg').textContent='Camera is off. Allow camera access in Settings, then tap Flip camera to retry.';
+  }
+}
+
+function grab(){
+  const v=$('video'),c=document.createElement('canvas');c.width=1080;c.height=810;
+  const x=c.getContext('2d'),w=Math.min(v.videoWidth,v.videoHeight*4/3),h=w*3/4;
+  if(facing==='user'){x.translate(1080,0);x.scale(-1,1)}
+  x.drawImage(v,(v.videoWidth-w)/2,(v.videoHeight-h)/2,w,h,0,0,1080,810);
+  // pixel filters, because iPhone Safari lacks canvas filter support
+  if(look!=='Natural'){
+    const d=x.getImageData(0,0,1080,810),p=d.data;
+    for(let i=0;i<p.length;i+=4){
+      if(look==='B&W')p[i]=p[i+1]=p[i+2]=.3*p[i]+.59*p[i+1]+.11*p[i+2];
+      else{p[i]=p[i]*.86+40;p[i+1]=p[i+1]*.86+31;p[i+2]=p[i+2]*.86+36}
+    }
+    x.putImageData(d,0,0);
+  }
+  return c;
+}
+
+$('start').onclick=async()=>{
+  if(busy)return;
+  busy=true;photos=[];$('start').disabled=$('flip').disabled=true;
+  for(let i=0;i<total;i++){
+    $('msg').textContent=`Photo ${i+1} of ${total}`;
+    for(let n=3;n;n--){$('count').textContent=n;await wait(900)}
+    $('count').textContent='';
+    photos.push(grab());
+    $('flash').animate([{opacity:1},{opacity:0}],400);
+    await wait(700);
+  }
+  busy=false;$('start').disabled=$('flip').disabled=false;$('msg').textContent='';
+  await document.fonts.load('700 60px Caveat').catch(()=>{});
+  stream.getTracks().forEach(t=>t.stop());
+  $('booth').hidden=true;$('result').hidden=false;
+  render();
+};
+
+function heart(x,cx,cy,s){
+  x.beginPath();x.moveTo(cx,cy+s);
+  x.bezierCurveTo(cx-s*2,cy-s*.4,cx-s*.7,cy-s*1.6,cx,cy-s*.5);
+  x.bezierCurveTo(cx+s*.7,cy-s*1.6,cx+s*2,cy-s*.4,cx,cy+s);x.fill();
+}
+
+function strip(mini){
+  const c=document.createElement('canvas');c.width=600;c.height=30+photos.length*429+150;
+  const x=c.getContext('2d');
+  x.fillStyle=mini?'#fff':FRAMES[frame];x.fillRect(0,0,c.width,c.height);
+  photos.forEach((p,i)=>{
+    const y=30+i*429;
+    x.save();x.beginPath();x.roundRect?x.roundRect(30,y,540,405,22):x.rect(30,y,540,405);x.clip();
+    x.drawImage(p,30,y,540,405);x.restore();
+  });
+  const base=c.height-150;
+  x.fillStyle=mini?'#000':'#4b3b66';x.textAlign='center';
+  x.font='700 66px Caveat, cursive';x.fillText('peachbooth',300,base+66);
+  x.font='600 26px Fredoka, sans-serif';
+  x.fillText(new Date().toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}),300,base+112);
+  x.fillStyle=mini?'#000':'#fff';
+  heart(x,90,base+70,18);heart(x,510,base+70,18);
+  if(!mini)return c;
+  // 384 dots wide = 58 mm thermal paper; lightened so faces do not print muddy
+  const s=document.createElement('canvas');s.width=384;s.height=Math.round(c.height*384/600);
+  const t=s.getContext('2d');t.drawImage(c,0,0,s.width,s.height);
+  const d=t.getImageData(0,0,s.width,s.height),p=d.data;
+  for(let i=0;i<p.length;i+=4){
+    const g=.3*p[i]+.59*p[i+1]+.11*p[i+2];
+    p[i]=p[i+1]=p[i+2]=255*Math.pow(g/255,.75);
+  }
+  t.putImageData(d,0,0);return s;
+}
+
+// files are built ahead of the tap, since iOS only opens the share sheet straight from a tap
+const toFile=(c,name)=>new Promise(r=>c.toBlob(b=>r(new File([b],name,{type:'image/png'})),'image/png'));
+async function render(){
+  const c=strip(false),m=strip(true),id=Date.now();
+  $('preview').src=c.toDataURL();$('printImg').src=m.toDataURL();
+  colorFile=await toFile(c,`peachbooth-${id}.png`);
+  miniFile=await toFile(m,`peachbooth-mini-${id}.png`);
+}
+async function save(file){
+  if(!file)return;
+  if(navigator.canShare?.({files:[file]})){
+    try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+$('save').onclick=()=>save(colorFile);
+$('mini').onclick=()=>save(miniFile);
+$('print').onclick=()=>window.print();
+$('again').onclick=()=>{$('result').hidden=true;$('booth').hidden=false;camera()};
+$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';camera()};
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&!$('booth').hidden&&!busy)camera();
+});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+camera();
+</script></body></html>
